@@ -1,197 +1,110 @@
 # Spill — Social Media Platform API
 
-A fully‑featured social media REST API built with **Go**, **PostgreSQL 16**, and a clean **MVC** architecture. Passwordless authentication, full‑text search, presigned asset uploads, and trigger‑maintained counters — no external cache required.
+> Looking for setup instructions, environment variables, architecture details, and the API reference? See [`guide.md`](guide.md).
 
 ---
 
-## Quick Start
+## Project Name
 
-### Prerequisites
+**Spill — Social Media Platform API**
 
-| Tool | Version |
+---
+
+## Project Idea
+
+Spill is a full-stack social media platform consisting of a **Go + PostgreSQL 16** REST API backend (clean **MVC** architecture) and a **front-end web client** *(currently under development on a separate branch, pending merge)*. It is designed to deliver core social networking capabilities without relying on external caches or password storage:
+
+- **Passwordless Authentication:** Email OTP verification with HMAC-hashed codes, HS256 JWT access/signup tokens, and rotating refresh tokens.
+- **Social Graph & Feeds:** User profiles, follow/unfollow relationships, and keyset-paginated home feeds.
+- **Content & Engagement:** Creating, updating, and deleting posts, likes, shares, and comments with trigger-maintained engagement counters.
+- **Media Uploads:** Presigned object storage upload workflow with server-side MIME type (`jpeg`, `png`, `webp`) and file size validation.
+- **Full-Text Search:** Native PostgreSQL `tsvector` generated columns, GIN indexes, and `text_pattern_ops` prefix indexes for searching users, posts, and comments.
+- **Front-End Client:** Interactive UI consuming the REST API for authentication, feed browsing, posting, media uploads, and search *(not yet merged into this branch)*.
+
+---
+
+## Team Members
+
+| # | Name |
 |---|---|
-| Go | ≥ 1.27 |
-| Docker | ≥ 24 (for testcontainers and local Postgres) |
-| (optional) Bruno | ≥ 1.x (API client, see `docs/api/`) |
-
-### 1. Clone & configure
-
-```bash
-git clone https://github.com/TheAmgadX/Spill-Social-Media-Platform.git
-cd Spill-Social-Media-Platform
-cp .env.example .env
-# Edit .env — fill in real values for DATABASE_URL, JWT_SECRET, etc.
-```
-
-### 2. Run the database migration
-
-Apply the schema to your PostgreSQL database (Supabase or local):
-
-```bash
-# Using psql against the migration connection:
-psql "$MIGRATION_DATABASE_URL" -f migrations/000001_init.up.sql
-```
-
-### 3. (Optional) Seed sample data
-
-```bash
-go run cmd/seed/main.go
-```
-
-### 4. Start the server
-
-```bash
-go run cmd/main.go
-# → Listening on :8080
-```
-
-### 5. Run the test suite
-
-Tests use [testcontainers‑go](https://github.com/testcontainers/testcontainers-go) to spin up an isolated Postgres 16 container automatically — **no manual database setup needed**.
-
-```bash
-go test -race -count=1 ./...
-```
-
-Expected output — 7 packages pass, 0 failures:
-
-```
-ok   internal/auth         1.0s
-ok   internal/controllers  12.6s
-ok   internal/middleware   1.0s
-ok   internal/models       9.2s
-ok   internal/routes       13.1s
-ok   internal/services     12.5s
-ok   internal/testhelper   12.4s
-```
-
-### 6. Run verification & performance benchmarks
-
-```bash
-go run cmd/verify/main.go
-```
-
-This runs the migration round‑trip (DOWN → UP), security checks, seeds benchmark data, and saves `EXPLAIN ANALYZE` outputs to `docs/perf/`.
+| 1 | Amgad Emara |
+| 2 | Mohammed Tamer |
+| 3 | Eman Osama |
+| 4 | Ahmed Atif |
+| 5 | Omar Abd ElSalam |
+| 6 | Youmna Said |
 
 ---
 
-## Environment Variables
+## Instructor
 
-See [`.env.example`](.env.example) for every variable with placeholder values. Key groups:
+- **Instructor:** Hesham Mohammed
 
-| Group | Variables |
+---
+
+## Work Plan
+
+| Phase | Milestone | Key Deliverables | Status |
+|---|---|---|---|
+| **Phase 1** | Requirements & System Design | Functional requirements, ER diagram, MVC architecture, Mermaid diagrams, OpenAPI 3.0 spec | ✅ Completed |
+| **Phase 2** | Database & Authentication | PostgreSQL 16 schema (`000001_init`), RLS policies, triggers, passwordless OTP + JWT auth flow | ✅ Completed |
+| **Phase 3** | Core Social & Media Features | User profiles, follow graph, posts, keyset-paginated feed, likes, shares, comments, presigned asset uploads | ✅ Completed |
+| **Phase 4** | Search, Validation & Middleware | PostgreSQL full-text & prefix search, service-layer validation, request size limits, auth/logging/recovery middleware | ✅ Completed |
+| **Phase 5** | Backend Testing, Verification & Docs | Unit, repository, controller, and E2E tests (`testcontainers-go`), `EXPLAIN ANALYZE` benchmarks, security audit, traceability matrix | ✅ Completed |
+| **Phase 6** | Front-End Development & Integration | Front-end UI implementation, API integration, and merging into the main repository | 🚧 In Progress (Not Merged Yet) |
+
+---
+
+## Roles & Responsibilities
+
+| Team Member | Role | Responsibilities |
+|---|---|---|
+| **Amgad Emara** | Team Lead & Backend Architect | System design, MVC architecture, core routing, JWT/OTP authentication, and integration coordination |
+| **Mohammed Tamer** | Database & Performance Engineer | PostgreSQL schema design, migrations, triggers, RLS policies, GIN/B-tree indexing, and `EXPLAIN ANALYZE` query tuning |
+| **Eman Osama** | DevOps & Testing | Environment configuration, Docker/testcontainers setup, CI/verification workflows, and automated testing |
+| **Ahmed Atif** | Front-End Engineer | Front-end UI architecture, component development, and REST API integration |
+| **Omar Abd ElSalam** | Documentation & Testing | System documentation, OpenAPI/Bruno API docs, traceability matrix, and unit/integration testing |
+| **Youmna Said** | QA, Testing & Front-End | Quality assurance, end-to-end & regression testing, `cmd/verify` validation, and front-end UI support |
+
+---
+
+## KPIs (Key Performance Indicators)
+
+| Category | Metric | Target | Achieved |
+|---|---|---|---|
+| **Functional Completeness** | Requirements traceability (`docs/traceability.md`) | 100% of planned requirements | **27 / 27 (100%)** |
+| **Security Compliance** | Security checklist audit (`docs/security-checklist.md`) | 0 critical vulnerabilities | **8 / 8 checks passed** |
+| **Query Performance** | Critical SQL queries (`docs/perf/README.md`) | < 10 ms execution time | **< 1 ms** (Feed, Profile, Search, Username prefix) |
+| **Test Reliability** | Automated test suite (`go test -race -count=1 ./...`) | 100% passing, 0 race conditions | **All packages passing, 0 failures** |
+| **Migration Integrity** | Schema round-trip (`DOWN` → `UP`) | Clean rollback & restore | **10 tables restored cleanly** |
+| **API & Docs Coverage** | Specs, diagrams, and client collections | Full documentation | **OpenAPI 3.0, Bruno collection, 11 diagrams** |
+| **Front-End Integration** | UI implementation & branch merge | Merged & integrated with backend API | **In progress (pending merge)** |
+
+---
+
+## Project Files
+
+| Path | Description |
 |---|---|
-| **App** | `APP_ENV`, `HTTP_PORT` |
-| **Database** | `DATABASE_URL` (runtime, pooler port 6543), `MIGRATION_DATABASE_URL` (migrations, port 5432) |
-| **Supabase** | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` |
-| **Storage** | `STORAGE_BUCKET`, `STORAGE_PUBLIC_BASE_URL`, `UPLOAD_MAX_BYTES`, `UPLOAD_PENDING_TTL` |
-| **Auth/JWT** | `JWT_SECRET`, `JWT_ISSUER`, `ACCESS_TOKEN_TTL`, `REFRESH_TOKEN_TTL`, `SIGNUP_TOKEN_TTL` |
-| **OTP** | `OTP_HMAC_KEY`, `OTP_TTL`, `OTP_MAX_ATTEMPTS`, `OTP_RESEND_COOLDOWN` |
-| **Mail** | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `MAILER` |
-
----
-
-## Architecture
-
-The system follows an **MVC** pattern with PostgreSQL as the single data store. All search, counters, and integrity rules live in the database via generated columns, GIN indexes, and triggers.
-
-```
-Client → [Recover → Logger → Auth Middleware → Router] → Controller → Service → Model/Repo → PostgreSQL
-                                                           ↓
-                                                        View (JSON DTO)
-```
-
-See the full architecture diagrams (SVG/PNG) in [`assets/diagrams/`](assets/diagrams/):
-
-| Diagram | File |
-|---|---|
-| Requirements mindmap | `01_requirements_mindmap` |
-| High‑level architecture | `02_high_level_architecture` |
-| Request lifecycle | `03_request_lifecycle` |
-| API gateway flow | `04_api_gateway_flow` |
-| Passwordless auth flow | `05_auth_passwordless_flow` |
-| Post creation flow | `06_posts_creation_flow` |
-| Interactions (like) flow | `07_interactions_like_flow` |
-| Asset presigned upload | `08_assets_presigned_flow` |
-| Search inverted index | `09_search_inverted_index` |
-| Database ER diagram | `10_database_er_diagram` |
-| Data interaction overview | `11_data_interaction_overview` |
-
-The complete system design document is at [`docs/system-design.md`](docs/system-design.md).
-
----
-
-## Folder Layout
-
-```
-/cmd/main.go                 # wiring: config, db, router
-/cmd/seed/main.go            # seed script for demo data
-/cmd/verify/main.go          # verification & perf benchmarks
-/internal
-  /auth                      # JWT generation/parsing, OTP hashing, age calc
-  /config                    # env loading
-  /controllers               # HTTP handlers (parse → validate → service → respond)
-  /db                        # pgxpool connection helper
-  /mailer                    # send OTP emails (SMTP / mailpit)
-  /middleware                # logger, recover, auth (RequireAuth, OptionalAuth, RequireRole, MaxBytes)
-  /models                    # domain structs + repository (SQL queries via pgx)
-  /routes                    # route table → controllers (gorilla/mux router)
-  /services                  # business logic (auth, posts, feed, search, assets, users, comments)
-  /storage                   # object storage client (presign, head, delete)
-  /testhelper                # testcontainers Postgres setup
-  /views                     # response DTOs / mappers (PublicUserResponse, PrivateUserResponse, etc.)
-/migrations
-  000001_init.up.sql         # full schema: tables, indexes, triggers, RLS, constraints
-  000001_init.down.sql       # clean rollback
-/docs
-  system-design.md           # full system design document
-  auth.md                    # auth flow details
-  openapi.yaml               # OpenAPI 3.0 specification
-  traceability.md            # requirement → endpoint → test traceability matrix
-  security-checklist.md      # security verification with evidence
-  perf/                      # EXPLAIN ANALYZE outputs + README
-  api/                       # Bruno API collection
-/assets
-  diagrams/                  # exported Mermaid diagrams (SVG + PNG)
-/scripts
-  export_diagrams.py         # script to re-export all Mermaid diagrams
-.env.example                 # all env vars with placeholder values
-```
-
----
-
-## API Surface
-
-| Area | Endpoints |
-|---|---|
-| **Auth** | `POST /auth/request-code`, `/auth/verify`, `/auth/signup`, `/auth/refresh`, `/auth/logout` |
-| **Users** | `GET /users/{username}`, `GET/PATCH /me`, `PUT/DELETE /users/{id}/follow`, `GET /users/{id}/followers`, `/following` |
-| **Posts** | `POST /posts`, `GET/PATCH/DELETE /posts/{id}`, `GET /feed`, `GET /users/{id}/posts` |
-| **Interactions** | `PUT/DELETE /posts/{id}/like`, `POST /posts/{id}/share`, `GET/POST /posts/{id}/comments`, `DELETE /comments/{id}` |
-| **Assets** | `POST /assets`, `POST /assets/{id}/complete` |
-| **Search** | `GET /search?q=&type=users\|posts\|comments` |
-
-All routes are also mounted under `/api/v1/` prefix.
-
-Full OpenAPI spec: [`docs/openapi.yaml`](docs/openapi.yaml)
-
----
-
-## Documentation
-
-| Document | Description |
-|---|---|
-| [`docs/system-design.md`](docs/system-design.md) | Complete system design with Mermaid diagrams |
-| [`docs/traceability.md`](docs/traceability.md) | Requirement → code → test mapping (27/27 met) |
-| [`docs/security-checklist.md`](docs/security-checklist.md) | 8-point security audit with evidence |
-| [`docs/perf/README.md`](docs/perf/README.md) | Query performance analysis with EXPLAIN ANALYZE |
-| [`docs/openapi.yaml`](docs/openapi.yaml) | OpenAPI 3.0 specification |
-| [`docs/auth.md`](docs/auth.md) | Authentication flow documentation |
-| [`docs/api/`](docs/api/) | Bruno API collection with chained auth flow |
-| [`REMAINING_TASKS.md`](REMAINING_TASKS.md) | Full-stack class project roadmap and remaining tasks |
-
----
-
-## License
-
-See repository for license details.
+| [`guide.md`](guide.md) | Developer setup guide, environment variables, architecture overview, and API surface |
+| [`cmd/main.go`](cmd/main.go) | Application entry point (config, database pool, router wiring) |
+| [`cmd/seed/main.go`](cmd/seed/main.go) | Database seed script for sample data |
+| [`cmd/verify/main.go`](cmd/verify/main.go) | Automated migration round-trip, security check, and performance benchmark runner |
+| [`internal/auth/`](internal/auth/) | JWT generation/verification and OTP HMAC hashing |
+| [`internal/config/`](internal/config/) | Environment configuration loader |
+| [`internal/controllers/`](internal/controllers/) | HTTP handlers for auth, users, posts, interactions, assets, and search |
+| [`internal/db/`](internal/db/) | PostgreSQL `pgxpool` connection helper |
+| [`internal/mailer/`](internal/mailer/) | OTP email delivery (SMTP / Mailpit) |
+| [`internal/middleware/`](internal/middleware/) | Auth (`RequireAuth`, `OptionalAuth`), recovery, logging, and body size limit middleware |
+| [`internal/models/`](internal/models/) | Domain models and SQL repositories |
+| [`internal/routes/`](internal/routes/) | HTTP route definitions (`gorilla/mux`) |
+| [`internal/services/`](internal/services/) | Business logic and input validation |
+| [`internal/storage/`](internal/storage/) | Object storage client for presigned uploads |
+| [`internal/views/`](internal/views/) | Response DTOs and mappers |
+| [`migrations/`](migrations/) | PostgreSQL schema up/down migration scripts (`000001_init`) |
+| [`tests/e2e/`](tests/e2e/) | End-to-end API lifecycle tests |
+| [`docs/`](docs/) | System design, OpenAPI spec (`openapi.yaml`), Bruno collection (`api/`), traceability, security checklist, and perf reports |
+| [`assets/diagrams/`](assets/diagrams/) | 11 Mermaid architecture and flow diagrams (`.mmd`, `.svg`, `.png`) |
+| [`scripts/`](scripts/) | Diagram export script (`export_diagrams.py`) and SQL seed helper (`seed.sql`) |
+| [`.env.example`](.env.example) | Template of required environment variables |
+| `frontend/` *(pending merge)* | Front-end application (currently on a separate branch, not yet merged) |
