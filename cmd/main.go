@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -23,6 +26,7 @@ import (
 )
 
 func main() {
+	startTime := time.Now()
 	log.Println("Starting Spill backend...")
 
 	cfg, err := config.Load()
@@ -30,24 +34,27 @@ func main() {
 		log.Fatalf("Configuration error: %v", err)
 	}
 
+	if cfg.AppEnv == "production" {
+		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	} else {
+		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, nil)))
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Connect to database as api_app, set simple protocol, ping, verify role, log version
 	appPool, err := db.NewAppPool(ctx, cfg.DatabaseURL)
 	if err != nil {
 		log.Fatalf("Database initialization failed: %v", err)
 	}
 	defer appPool.Close()
 
-	// Initialize mailer
 	emailMailer, err := mailer.NewMailer(cfg)
 	if err != nil {
 		log.Fatalf("Mailer initialization failed: %v", err)
 	}
 	log.Printf("[Mailer] Initialized (%s)", cfg.Mailer)
 
-	// Initialize storage, repository and service layers
 	storageClient := storage.NewClient(cfg.SupabaseURL, cfg.SupabaseServiceRoleKey)
 	repo := models.NewRepository(appPool.Pool)
 
@@ -58,10 +65,8 @@ func main() {
 	assetService := services.NewAssetService(repo, storageClient, cfg.StorageBucket, cfg.StoragePublicBaseURL)
 	searchService := services.NewSearchService(repo, cfg.StoragePublicBaseURL)
 
-	// Scheduled background cleanup job for expired pending assets (Rule 7)
 	assetService.StartCleanupJob(ctx, 5*time.Minute)
 
-	// Initialize controllers
 	authController := controllers.NewAuthController(authService, cfg.JWTSecret)
 	userController := controllers.NewUserController(userService)
 	postController := controllers.NewPostController(postService)
@@ -70,7 +75,6 @@ func main() {
 	assetController := controllers.NewAssetController(assetService)
 	searchController := controllers.NewSearchController(searchService)
 
-	// Build HTTP router using Gorilla Mux
 	r := routes.SetupRouter(routes.RouterConfig{
 		AuthController:        authController,
 		UserController:        userController,
@@ -113,6 +117,43 @@ func main() {
 			"current_user":   appPool.CurrentUser,
 			"server_version": appPool.ServerVersion,
 		})
+	}).Methods(http.MethodGet)
+
+	r.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
+		var mem runtime.MemStats
+		runtime.ReadMemStats(&mem)
+		stat := appPool.Stat()
+
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		_, _ = fmt.Fprintf(w,
+			"# HELP spill_up Application health status (1 = up)\n"+
+				"# TYPE spill_up gauge\n"+
+				"spill_up 1\n"+
+				"# HELP spill_uptime_seconds Application uptime in seconds\n"+
+				"# TYPE spill_uptime_seconds gauge\n"+
+				"spill_uptime_seconds %.2f\n"+
+				"# HELP spill_goroutines Number of active goroutines\n"+
+				"# TYPE spill_goroutines gauge\n"+
+				"spill_goroutines %d\n"+
+				"# HELP spill_memory_alloc_bytes Allocated heap memory in bytes\n"+
+				"# TYPE spill_memory_alloc_bytes gauge\n"+
+				"spill_memory_alloc_bytes %d\n"+
+				"# HELP spill_db_pool_total_conns Total database pool connections\n"+
+				"# TYPE spill_db_pool_total_conns gauge\n"+
+				"spill_db_pool_total_conns %d\n"+
+				"# HELP spill_db_pool_idle_conns Idle database pool connections\n"+
+				"# TYPE spill_db_pool_idle_conns gauge\n"+
+				"spill_db_pool_idle_conns %d\n"+
+				"# HELP spill_db_pool_acquired_conns Currently acquired database pool connections\n"+
+				"# TYPE spill_db_pool_acquired_conns gauge\n"+
+				"spill_db_pool_acquired_conns %d\n",
+			time.Since(startTime).Seconds(),
+			runtime.NumGoroutine(),
+			mem.Alloc,
+			stat.TotalConns(),
+			stat.IdleConns(),
+			stat.AcquiredConns(),
+		)
 	}).Methods(http.MethodGet)
 
 	server := &http.Server{

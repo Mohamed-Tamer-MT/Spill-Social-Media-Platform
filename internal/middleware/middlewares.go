@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"log"
+	"log/slog"
 	"net/http"
 	"runtime/debug"
 	"strings"
@@ -13,10 +13,6 @@ import (
 	"github.com/TheAmgadX/Spill-Social-Media-Platform/internal/views"
 )
 
-// RequestID is a middleware that injects a request ID into the context of each
-// request. If an X-Request-ID header exists on the incoming request, it is used;
-// otherwise, a new unique request ID is generated. The request ID is also set
-// on the response header.
 func RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reqID := r.Header.Get("X-Request-ID")
@@ -32,13 +28,10 @@ func RequestID(next http.Handler) http.Handler {
 	})
 }
 
-// GetReqID returns the request ID from the context if present.
 func GetReqID(ctx context.Context) string {
 	return views.GetReqID(ctx)
 }
 
-// RealIP is a middleware that sets RemoteAddr to the client's real IP,
-// inspecting X-Real-IP and X-Forwarded-For headers.
 func RealIP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if realIP := r.Header.Get("X-Real-IP"); realIP != "" {
@@ -53,7 +46,6 @@ func RealIP(next http.Handler) http.Handler {
 	})
 }
 
-// statusWriter wraps http.ResponseWriter to capture status code and bytes written.
 type statusWriter struct {
 	http.ResponseWriter
 	statusCode   int
@@ -74,7 +66,6 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// Logger is a middleware that logs the HTTP method, path, status, duration, and request ID.
 func Logger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -87,19 +78,26 @@ func Logger(next http.Handler) http.Handler {
 			status = http.StatusOK
 		}
 
-		reqID := GetReqID(r.Context())
-		log.Printf("[HTTP] %s %s - %d (%s) req_id=%s",
-			r.Method, r.URL.Path, status, time.Since(start), reqID)
+		slog.Info("http_request",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", status,
+			"duration_ms", time.Since(start).Milliseconds(),
+			"bytes", sw.bytesWritten,
+			"req_id", GetReqID(r.Context()),
+		)
 	})
 }
 
-// Recoverer is a middleware that recovers from panics, logs the stack trace,
-// and returns an HTTP 500 Problem Detail response.
 func Recoverer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rvr := recover(); rvr != nil {
-				log.Printf("[PANIC] %v\n%s", rvr, debug.Stack())
+				slog.Error("panic_recovered",
+					"error", rvr,
+					"req_id", GetReqID(r.Context()),
+					"stack", string(debug.Stack()),
+				)
 				views.WriteProblem(w, r, http.StatusInternalServerError, "An unexpected server error occurred.")
 			}
 		}()
@@ -107,7 +105,6 @@ func Recoverer(next http.Handler) http.Handler {
 	})
 }
 
-// Timeout is a middleware that sets a context timeout for request handling.
 func Timeout(duration time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

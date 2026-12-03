@@ -75,6 +75,19 @@ This runs the migration round‑trip (DOWN → UP), security checks, seeds bench
 
 ---
 
+## DevOps & Observability
+
+### Docker Compose Stack
+
+Run the full local stack (PostgreSQL 16, Mailpit, Go API, and Prometheus):
+
+```bash
+docker compose up -d --build
+docker compose ps
+```
+
+---
+
 ## Environment Variables
 
 See [`.env.example`](.env.example) for every variable with placeholder values. Key groups:
