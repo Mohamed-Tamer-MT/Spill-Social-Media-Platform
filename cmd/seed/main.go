@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"log"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -14,12 +17,35 @@ import (
 func main() {
 	_ = godotenv.Load()
 
+	defaultUsers := 100
+	if envUsers := os.Getenv("SEED_USERS"); envUsers != "" {
+		if parsed, err := strconv.Atoi(envUsers); err == nil && parsed > 0 {
+			defaultUsers = parsed
+		}
+	}
+
+	usersTarget := flag.Int("users", defaultUsers, "Total number of users to seed (e.g. 100, 1000, 10000)")
+	resetSeed := flag.Bool("reset", false, "Reset seeded data before seeding the requested user count")
+	flag.Parse()
+
+	if *usersTarget < 4 {
+		log.Fatalf("-users must be at least 4 (got %d)", *usersTarget)
+	}
+
 	migURL := os.Getenv("MIGRATION_DATABASE_URL")
 	if migURL == "" {
 		log.Fatalf("MIGRATION_DATABASE_URL environment variable is not set")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	seedBytes, err := os.ReadFile("scripts/seed.sql")
+	if err != nil {
+		log.Fatalf("failed to read scripts/seed.sql: %v", err)
+	}
+
+	renderedSQL := strings.ReplaceAll(string(seedBytes), "$1::int", strconv.Itoa(*usersTarget))
+	renderedSQL = strings.ReplaceAll(renderedSQL, "$1", strconv.Itoa(*usersTarget))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
 	conn, err := pgx.Connect(ctx, migURL)
@@ -32,38 +58,75 @@ func main() {
 	if err := conn.QueryRow(ctx, "SELECT current_user").Scan(&currentUser); err != nil {
 		log.Fatalf("failed to get current user: %v", err)
 	}
-	log.Printf("Connected for seeding as user: %s", currentUser)
+	log.Printf("Connected for seeding as user: %s (target users: %d, reset: %v)", currentUser, *usersTarget, *resetSeed)
 	if currentUser == "api_app" {
 		log.Fatalf("dev seed must run with MIGRATION_DATABASE_URL (e.g. postgres), not api_app")
 	}
 
-	seedSQL := `
-INSERT INTO public.users (username, email, display_name, birthdate, role)
-VALUES
-  ('admin', 'admin@example.com', 'System Admin', '1990-01-01', 'admin'),
-  ('alice', 'alice@example.com', 'Alice Smith', '1995-05-15', 'user'),
-  ('bob', 'bob@example.com', 'Bob Jones', '1998-08-20', 'user')
-ON CONFLICT (username) DO NOTHING;
-`
-
-	tag, err := conn.Exec(ctx, seedSQL)
+	start := time.Now()
+	tx, err := conn.Begin(ctx)
 	if err != nil {
+		log.Fatalf("failed to begin seed transaction: %v", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if *resetSeed {
+		resetSQL := `
+TRUNCATE TABLE
+  public.post_assets,
+  public.comments,
+  public.likes,
+  public.shares,
+  public.follows,
+  public.posts,
+  public.login_codes,
+  public.refresh_tokens,
+  public.assets,
+  public.users
+RESTART IDENTITY CASCADE;
+`
+		if _, err := tx.Exec(ctx, resetSQL); err != nil {
+			log.Fatalf("failed to reset tables before seeding: %v", err)
+		}
+		log.Printf("Tables truncated cleanly prior to seeding")
+	}
+
+	if _, err := tx.Exec(ctx, renderedSQL); err != nil {
 		log.Fatalf("failed to execute seed script: %v", err)
 	}
-	log.Printf("Seed executed successfully: %s", tag.String())
 
-	var totalUsers, adminCount, userCount int
+	if err := tx.Commit(ctx); err != nil {
+		log.Fatalf("failed to commit seed transaction: %v", err)
+	}
+	log.Printf("Seed transaction committed in %s", time.Since(start).Round(time.Millisecond))
+
+	var usersCount, assetsCount, postsCount, postAssetsCount, commentsCount, likesCount, sharesCount, followsCount, loginCodesCount, refreshTokensCount int
 	err = conn.QueryRow(ctx, `
-SELECT 
-  count(*),
-  count(*) FILTER (WHERE role = 'admin'),
-  count(*) FILTER (WHERE role = 'user')
-FROM public.users
-`).Scan(&totalUsers, &adminCount, &userCount)
+SELECT
+  (SELECT count(*) FROM public.users),
+  (SELECT count(*) FROM public.assets),
+  (SELECT count(*) FROM public.posts WHERE deleted_at IS NULL),
+  (SELECT count(*) FROM public.post_assets),
+  (SELECT count(*) FROM public.comments WHERE deleted_at IS NULL),
+  (SELECT count(*) FROM public.likes),
+  (SELECT count(*) FROM public.shares),
+  (SELECT count(*) FROM public.follows),
+  (SELECT count(*) FROM public.login_codes),
+  (SELECT count(*) FROM public.refresh_tokens)
+`).Scan(
+		&usersCount, &assetsCount, &postsCount, &postAssetsCount,
+		&commentsCount, &likesCount, &sharesCount, &followsCount,
+		&loginCodesCount, &refreshTokensCount,
+	)
 	if err != nil {
-		log.Fatalf("failed to query users count: %v", err)
+		log.Fatalf("failed to query seeded counts: %v", err)
 	}
 
-	log.Printf("Current users in database: %d total (%d admin, %d user)", totalUsers, adminCount, userCount)
-	fmt.Printf("Seed completed. Total users: %d\n", totalUsers)
+	log.Printf(
+		"Database counts -> users: %d, assets: %d, posts: %d, post_assets: %d, comments: %d, likes: %d, shares: %d, follows: %d, login_codes: %d, refresh_tokens: %d",
+		usersCount, assetsCount, postsCount, postAssetsCount,
+		commentsCount, likesCount, sharesCount, followsCount,
+		loginCodesCount, refreshTokensCount,
+	)
+	fmt.Printf("Seed completed successfully for %d users.\n", *usersTarget)
 }
