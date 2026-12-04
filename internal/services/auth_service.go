@@ -41,9 +41,10 @@ type AuthRepository interface {
 }
 
 type AuthService struct {
-	repo   AuthRepository
-	mailer mailer.Mailer
-	cfg    *config.Config
+	repo    AuthRepository
+	mailer  mailer.Mailer
+	cfg     *config.Config
+	indexer SearchIndexer
 }
 
 func NewAuthService(repo AuthRepository, m mailer.Mailer, cfg *config.Config) *AuthService {
@@ -52,6 +53,11 @@ func NewAuthService(repo AuthRepository, m mailer.Mailer, cfg *config.Config) *A
 		mailer: m,
 		cfg:    cfg,
 	}
+}
+
+// SetIndexer attaches an optional SearchIndexer to index newly signed-up users.
+func (s *AuthService) SetIndexer(indexer SearchIndexer) {
+	s.indexer = indexer
 }
 
 type VerifyResult struct {
@@ -236,6 +242,10 @@ func (s *AuthService) Signup(ctx context.Context, signupToken, username, display
 	if err := s.repo.CreateRefreshToken(ctx, user.ID, tokenHash, ua, expiresAt); err != nil {
 		return nil, nil, fmt.Errorf("failed to persist refresh token: %w", err)
 	}
+
+	runIndexHook(s.indexer, "index user "+user.ID, func(idxCtx context.Context) error {
+		return s.indexer.IndexUser(idxCtx, user.ID, user.Username, user.DisplayName)
+	})
 
 	return &AuthTokens{
 		AccessToken:  accessToken,

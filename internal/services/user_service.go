@@ -23,6 +23,7 @@ type UserRepository interface {
 type UserService struct {
 	repo                 UserRepository
 	storagePublicBaseURL string
+	indexer              SearchIndexer
 }
 
 func NewUserService(repo UserRepository, storagePublicBaseURL string) *UserService {
@@ -30,6 +31,11 @@ func NewUserService(repo UserRepository, storagePublicBaseURL string) *UserServi
 		repo:                 repo,
 		storagePublicBaseURL: storagePublicBaseURL,
 	}
+}
+
+// SetIndexer attaches an optional SearchIndexer to sync profile updates.
+func (s *UserService) SetIndexer(indexer SearchIndexer) {
+	s.indexer = indexer
 }
 
 func (s *UserService) AssetURL(storageKey *string) *string {
@@ -109,6 +115,10 @@ func (s *UserService) UpdateMe(ctx context.Context, userID string, displayName *
 		}
 		return nil, fmt.Errorf("%w: %s", ErrValidation, err.Error())
 	}
+
+	runIndexHook(s.indexer, "index user "+u.ID, func(idxCtx context.Context) error {
+		return s.indexer.IndexUser(idxCtx, u.ID, u.Username, u.DisplayName)
+	})
 
 	res := views.PrivateUserResponse{
 		ID:             u.ID,

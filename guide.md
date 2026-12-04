@@ -79,7 +79,7 @@ This runs the migration round‑trip (DOWN → UP), security checks, seeds bench
 
 ### Docker Compose Stack
 
-Run the full local stack (PostgreSQL 16, Mailpit, Go API, and Prometheus):
+Run the full local stack (PostgreSQL 16, Elasticsearch 8, Mailpit, Go API, and Prometheus):
 
 ```bash
 docker compose up -d --build
@@ -101,12 +101,13 @@ See [`.env.example`](.env.example) for every variable with placeholder values. K
 | **Auth/JWT** | `JWT_SECRET`, `JWT_ISSUER`, `ACCESS_TOKEN_TTL`, `REFRESH_TOKEN_TTL`, `SIGNUP_TOKEN_TTL` |
 | **OTP** | `OTP_HMAC_KEY`, `OTP_TTL`, `OTP_MAX_ATTEMPTS`, `OTP_RESEND_COOLDOWN` |
 | **Mail** | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `MAILER` |
+| **Search (Elasticsearch)** | `ELASTICSEARCH_URL`, `ELASTICSEARCH_API_KEY`, `ELASTICSEARCH_INDEX_PREFIX`, `ELASTICSEARCH_REFRESH_ON_WRITE` |
 
 ---
 
 ## Architecture
 
-The system follows an **MVC** pattern with PostgreSQL as the single data store. All search, counters, and integrity rules live in the database via generated columns, GIN indexes, and triggers.
+The system follows an **MVC** pattern with PostgreSQL as the primary data store and **Elasticsearch 8** as the primary search engine (with automatic PostgreSQL `tsvector` GIN fallback when `ELASTICSEARCH_URL` is unset). Counters and integrity rules live in PostgreSQL via triggers and constraints.
 
 ```
 Client → [Recover → Logger → Auth Middleware → Router] → Controller → Service → Model/Repo → PostgreSQL
@@ -145,6 +146,7 @@ The complete system design document is at [`docs/system-design.md`](docs/system-
   /config                    # env loading
   /controllers               # HTTP handlers (parse → validate → service → respond)
   /db                        # pgxpool connection helper
+  /elasticsearch             # Elasticsearch 8 HTTP client (indexes, bulk backfill, CRUD, search)
   /mailer                    # send OTP emails (SMTP / mailpit)
   /middleware                # logger, recover, auth (RequireAuth, OptionalAuth, RequireRole, MaxBytes)
   /models                    # domain structs + repository (SQL queries via pgx)
@@ -183,6 +185,7 @@ The complete system design document is at [`docs/system-design.md`](docs/system-
 | **Interactions** | `PUT/DELETE /posts/{id}/like`, `POST /posts/{id}/share`, `GET/POST /posts/{id}/comments`, `DELETE /comments/{id}` |
 | **Assets** | `POST /assets`, `POST /assets/{id}/complete` |
 | **Search** | `GET /search?q=&type=users\|posts\|comments` |
+| **System** | `GET /`, `GET /health`, `GET /metrics` (root `/` only) |
 
 All routes are also mounted under `/api/v1/` prefix.
 

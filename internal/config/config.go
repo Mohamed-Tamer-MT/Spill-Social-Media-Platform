@@ -37,6 +37,12 @@ type Config struct {
 	SMTPUsername string
 	SMTPPassword string
 	SMTPFrom     string
+
+	// Elasticsearch (optional; when empty, search falls back to PostgreSQL full-text search)
+	ElasticsearchURL            string
+	ElasticsearchAPIKey         string
+	ElasticsearchIndexPrefix    string
+	ElasticsearchRefreshOnWrite bool
 }
 
 func Load() (*Config, error) {
@@ -117,30 +123,45 @@ func Load() (*Config, error) {
 		storagePublicBaseURL = fmt.Sprintf("%s/storage/v1/object/public/%s", supabaseURL, storageBucket)
 	}
 
+	esIndexPrefix := os.Getenv("ELASTICSEARCH_INDEX_PREFIX")
+	if esIndexPrefix == "" {
+		esIndexPrefix = "spill"
+	}
+	esRefreshOnWrite := appEnv != "production"
+	if rawRefresh := os.Getenv("ELASTICSEARCH_REFRESH_ON_WRITE"); rawRefresh != "" {
+		if parsed, err := strconv.ParseBool(rawRefresh); err == nil {
+			esRefreshOnWrite = parsed
+		}
+	}
+
 	return &Config{
-		AppEnv:                 appEnv,
-		HTTPPort:               port,
-		DatabaseURL:            dbURL,
-		MigrationDatabaseURL:   migURL,
-		StorageBucket:          storageBucket,
-		StoragePublicBaseURL:   storagePublicBaseURL,
-		SupabaseURL:            supabaseURL,
-		SupabaseServiceRoleKey: supabaseServiceRoleKey,
-		JWTSecret:              jwtSecret,
-		JWTIssuer:              jwtIssuer,
-		AccessTokenTTL:         accessTokenTTL,
-		RefreshTokenTTL:        refreshTokenTTL,
-		SignupTokenTTL:         signupTokenTTL,
-		OTPHMACKey:             otpHmacKey,
-		OTPTTL:                 otpTTL,
-		OTPResendCooldown:      otpCooldown,
-		OTPMaxAttempts:         otpMaxAttempts,
-		Mailer:                 mailerType,
-		SMTPHost:               os.Getenv("SMTP_HOST"),
-		SMTPPort:               smtpPort,
-		SMTPUsername:           os.Getenv("SMTP_USERNAME"),
-		SMTPPassword:           os.Getenv("SMTP_PASSWORD"),
-		SMTPFrom:               smtpFrom,
+		AppEnv:                      appEnv,
+		HTTPPort:                    port,
+		DatabaseURL:                 dbURL,
+		MigrationDatabaseURL:        migURL,
+		StorageBucket:               storageBucket,
+		StoragePublicBaseURL:        storagePublicBaseURL,
+		SupabaseURL:                 supabaseURL,
+		SupabaseServiceRoleKey:      supabaseServiceRoleKey,
+		JWTSecret:                   jwtSecret,
+		JWTIssuer:                   jwtIssuer,
+		AccessTokenTTL:              accessTokenTTL,
+		RefreshTokenTTL:             refreshTokenTTL,
+		SignupTokenTTL:              signupTokenTTL,
+		OTPHMACKey:                  otpHmacKey,
+		OTPTTL:                      otpTTL,
+		OTPResendCooldown:           otpCooldown,
+		OTPMaxAttempts:              otpMaxAttempts,
+		Mailer:                      mailerType,
+		SMTPHost:                    os.Getenv("SMTP_HOST"),
+		SMTPPort:                    smtpPort,
+		SMTPUsername:                os.Getenv("SMTP_USERNAME"),
+		SMTPPassword:                os.Getenv("SMTP_PASSWORD"),
+		SMTPFrom:                    smtpFrom,
+		ElasticsearchURL:            os.Getenv("ELASTICSEARCH_URL"),
+		ElasticsearchAPIKey:         os.Getenv("ELASTICSEARCH_API_KEY"),
+		ElasticsearchIndexPrefix:    esIndexPrefix,
+		ElasticsearchRefreshOnWrite: esRefreshOnWrite,
 	}, nil
 }
 

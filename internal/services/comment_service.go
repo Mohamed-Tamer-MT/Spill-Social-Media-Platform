@@ -21,6 +21,7 @@ type CommentRepository interface {
 type CommentService struct {
 	repo                 CommentRepository
 	storagePublicBaseURL string
+	indexer              SearchIndexer
 }
 
 func NewCommentService(repo CommentRepository, storagePublicBaseURL string) *CommentService {
@@ -28,6 +29,11 @@ func NewCommentService(repo CommentRepository, storagePublicBaseURL string) *Com
 		repo:                 repo,
 		storagePublicBaseURL: storagePublicBaseURL,
 	}
+}
+
+// SetIndexer attaches an optional SearchIndexer to sync comment writes and deletes.
+func (s *CommentService) SetIndexer(indexer SearchIndexer) {
+	s.indexer = indexer
 }
 
 func (s *CommentService) ToCommentResponse(c *models.CommentDetail) views.CommentResponse {
@@ -76,6 +82,10 @@ func (s *CommentService) CreateComment(ctx context.Context, currentUserID, postI
 	if err != nil {
 		return nil, err
 	}
+
+	runIndexHook(s.indexer, "index comment "+comment.ID, func(idxCtx context.Context) error {
+		return s.indexer.IndexComment(idxCtx, comment.ID, comment.PostID, comment.Body)
+	})
 
 	res := s.ToCommentResponse(comment)
 	return &res, nil
@@ -149,5 +159,12 @@ func (s *CommentService) DeleteComment(ctx context.Context, commentID, currentUs
 		return ErrForbidden
 	}
 
-	return s.repo.SoftDeleteComment(ctx, cleanCommentID)
+	if err := s.repo.SoftDeleteComment(ctx, cleanCommentID); err != nil {
+		return err
+	}
+
+	runIndexHook(s.indexer, "delete comment "+cleanCommentID, func(idxCtx context.Context) error {
+		return s.indexer.DeleteComment(idxCtx, cleanCommentID)
+	})
+	return nil
 }
