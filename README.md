@@ -18,7 +18,7 @@ Spill is a full-stack social media platform consisting of a **Go + PostgreSQL 16
 - **Social Graph & Feeds:** User profiles, follow/unfollow relationships, and keyset-paginated home feeds.
 - **Content & Engagement:** Creating, updating, and deleting posts, likes, shares, and comments with trigger-maintained engagement counters.
 - **Media Uploads:** Presigned object storage upload workflow with server-side MIME type (`jpeg`, `png`, `webp`) and file size validation.
-- **Full-Text Search:** Native PostgreSQL `tsvector` generated columns, GIN indexes, and `text_pattern_ops` prefix indexes for searching users, posts, and comments.
+- **Full-Text Search:** Powered by **Elasticsearch 8** (with `english` analyzer stemming, prefix username matching, real-time write hooks, and startup bulk backfill), with automatic fallback to native PostgreSQL `tsvector` GIN and `text_pattern_ops` indexes when `ELASTICSEARCH_URL` is unset.
 - **Front-End Client:** Interactive UI consuming the REST API for authentication, feed browsing, posting, media uploads, and search *(not yet merged into this branch)*.
 
 ---
@@ -49,7 +49,7 @@ Spill is a full-stack social media platform consisting of a **Go + PostgreSQL 16
 | **Phase 1** | Requirements & System Design | Functional requirements, ER diagram, MVC architecture, Mermaid diagrams, OpenAPI 3.0 spec | ✅ Completed |
 | **Phase 2** | Database & Authentication | PostgreSQL 16 schema (`000001_init`), RLS policies, triggers, passwordless OTP + JWT auth flow | ✅ Completed |
 | **Phase 3** | Core Social & Media Features | User profiles, follow graph, posts, keyset-paginated feed, likes, shares, comments, presigned asset uploads | ✅ Completed |
-| **Phase 4** | Search, Validation & Middleware | PostgreSQL full-text & prefix search, service-layer validation, request size limits, auth/logging/recovery middleware | ✅ Completed |
+| **Phase 4** | Search, Validation & Middleware | Elasticsearch + PostgreSQL full-text & prefix search, service-layer validation, request size limits, auth/logging/recovery middleware | ✅ Completed |
 | **Phase 5** | Backend Testing, Verification & Docs | Unit, repository, controller, and E2E tests (`testcontainers-go`), `EXPLAIN ANALYZE` benchmarks, security audit, traceability matrix | ✅ Completed |
 | **Phase 6** | Front-End Development & Integration | Front-end UI implementation, API integration, and merging into the main repository | 🚧 In Progress (Not Merged Yet) |
 
@@ -94,6 +94,7 @@ Spill is a full-stack social media platform consisting of a **Go + PostgreSQL 16
 | [`internal/config/`](internal/config/) | Environment configuration loader |
 | [`internal/controllers/`](internal/controllers/) | HTTP handlers for auth, users, posts, interactions, assets, and search |
 | [`internal/db/`](internal/db/) | PostgreSQL `pgxpool` connection helper |
+| [`internal/elasticsearch/`](internal/elasticsearch/) | Elasticsearch 8 REST client (index lifecycle, `_bulk` backfill, CRUD, and search) |
 | [`internal/mailer/`](internal/mailer/) | OTP email delivery (SMTP / Mailpit) |
 | [`internal/middleware/`](internal/middleware/) | Auth (`RequireAuth`, `OptionalAuth`), recovery, logging, and body size limit middleware |
 | [`internal/models/`](internal/models/) | Domain models and SQL repositories |
@@ -107,4 +108,6 @@ Spill is a full-stack social media platform consisting of a **Go + PostgreSQL 16
 | [`assets/diagrams/`](assets/diagrams/) | 11 Mermaid architecture and flow diagrams (`.mmd`, `.svg`, `.png`) |
 | [`scripts/`](scripts/) | Diagram export script (`export_diagrams.py`) and SQL seed helper (`seed.sql`) |
 | [`.env.example`](.env.example) | Template of required environment variables |
+| [`docker-compose.yml`](docker-compose.yml) | Local stack (PostgreSQL 16, Elasticsearch 8, Mailpit, Prometheus, Go API) |
+| [`Makefile`](Makefile) | Common targets (`run`, `seed`, `verify`, `test`, `lint`, `fmt`, `build`) |
 | `frontend/` *(pending merge)* | Front-end application (currently on a separate branch, not yet merged) |

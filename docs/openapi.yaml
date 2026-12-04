@@ -7,7 +7,11 @@ info:
 
     ## Base URLs & Versioning
     - All domain routes in `internal/routes/routes.go` are mounted under `/api/v1` **and** mirrored at the root `/`. Clients should target `/api/v1`.
-    - System diagnostic routes (`GET /` and `GET /health`) in `cmd/main.go` are mounted **only at root `/`**.
+    - System diagnostic and observability routes (`GET /`, `GET /health`, and `GET /metrics`) in `cmd/main.go` are mounted **only at root `/`**.
+
+    ## Search Architecture
+    - When `ELASTICSEARCH_URL` is configured, `GET /search` (`users`, `posts`, `comments`) queries **Elasticsearch** (`{prefix}_users`, `{prefix}_posts`, `{prefix}_comments`) and hydrates full, non-deleted records from PostgreSQL in ranked order. Writes sync to Elasticsearch via service hooks, with bulk backfill on startup.
+    - When `ELASTICSEARCH_URL` is unset, `GET /search` falls back to PostgreSQL GIN (`tsvector`) full-text and `text_pattern_ops` prefix search.
 
     ## Authentication Schemes
     - **BearerAuth (Access JWT):** HS256 JWT (`sub=userId`, `role=user|admin`, `iss`, `iat`, `exp`; default TTL 15 minutes). Sent via `Authorization: Bearer <token>`.
@@ -44,7 +48,7 @@ servers:
 
 tags:
   - name: System
-    description: Service status and database health checks (mounted at root `/` only)
+    description: Service status, database health checks, and Prometheus metrics (mounted at root `/` only)
   - name: Auth
     description: Passwordless email-code authentication, signup, token rotation, and logout
   - name: Users
@@ -58,7 +62,7 @@ tags:
   - name: Assets
     description: Presigned image uploads via Supabase Storage
   - name: Search
-    description: Full-text and prefix search across users, posts, and comments
+    description: Full-text and prefix search across users, posts, and comments (Elasticsearch when configured, PostgreSQL fallback)
 
 # ─────────────────────────────────────────────────────────────
 # Reusable Components
@@ -1078,6 +1082,72 @@ paths:
           - "`503` error body is JSON-formatted text served with `Content-Type: text/plain; charset=utf-8` via `http.Error`, not `application/problem+json`."
         qa:
           - "Ping timeout is hardcoded to 2 seconds; simulate DB pause/network drop to verify `503`."
+
+  /metrics:
+    servers:
+      - url: http://localhost:8080
+        description: Root server (system endpoints are not mounted under /api/v1)
+    get:
+      operationId: getMetrics
+      summary: Prometheus runtime & DB pool metrics
+      description: |
+        Exposes application health, uptime, Go runtime memory/goroutine gauges, and `pgxpool` connection metrics in Prometheus text exposition format (`text/plain; version=0.0.4; charset=utf-8`).
+        Mounted only at `/metrics` (not under `/api/v1`).
+
+        Exposed metrics:
+        - `spill_up`
+        - `spill_uptime_seconds`
+        - `spill_goroutines`
+        - `spill_memory_alloc_bytes`
+        - `spill_db_pool_total_conns`
+        - `spill_db_pool_idle_conns`
+        - `spill_db_pool_acquired_conns`
+      tags: [System]
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/RequestIdHeader"
+      responses:
+        "200":
+          description: Prometheus text metrics payload.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestIDResponse"
+          content:
+            text/plain:
+              schema:
+                type: string
+              examples:
+                prometheusText:
+                  summary: Sample Prometheus metrics output
+                  value: |
+                    # HELP spill_up Application health status (1 = up)
+                    # TYPE spill_up gauge
+                    spill_up 1
+                    # HELP spill_uptime_seconds Application uptime in seconds
+                    # TYPE spill_uptime_seconds gauge
+                    spill_uptime_seconds 42.15
+                    # HELP spill_goroutines Number of active goroutines
+                    # TYPE spill_goroutines gauge
+                    spill_goroutines 14
+                    # HELP spill_memory_alloc_bytes Allocated heap memory in bytes
+                    # TYPE spill_memory_alloc_bytes gauge
+                    spill_memory_alloc_bytes 4194304
+                    # HELP spill_db_pool_total_conns Total database pool connections
+                    # TYPE spill_db_pool_total_conns gauge
+                    spill_db_pool_total_conns 4
+                    # HELP spill_db_pool_idle_conns Idle database pool connections
+                    # TYPE spill_db_pool_idle_conns gauge
+                    spill_db_pool_idle_conns 4
+                    # HELP spill_db_pool_acquired_conns Currently acquired database pool connections
+                    # TYPE spill_db_pool_acquired_conns gauge
+                    spill_db_pool_acquired_conns 0
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      x-team-notes:
+        infra:
+          - "Scraped by Prometheus (see `scripts/prometheus.yml` and `docker-compose.yml`)."
+        qa:
+          - "Mounted at root `/metrics` only, not `/api/v1/metrics`."
 
   # ═══════════════════════════════════════════════════════════
   # AUTH
@@ -3690,7 +3760,14 @@ paths:
       operationId: search
       summary: Search users, posts, or comments
       description: |
-        Performs search across one entity type at a time:
+        Performs search across one entity type at a time.
+
+        **When `ELASTICSEARCH_URL` is configured (primary mode):**
+        - `users`: Queries `{prefix}_users` using boosted `prefix` on `username.raw`, `match` on `username`, and `match` (`operator: and`) on `display_name`, then hydrates full profiles from PostgreSQL in ranked order.
+        - `posts`: Queries `{prefix}_posts` using `english`-analyzed `match` (`operator: and`) on `body`, then hydrates non-deleted posts (with assets and viewer `liked` status) from PostgreSQL.
+        - `comments`: Queries `{prefix}_comments` using `english`-analyzed `match` (`operator: and`) on `body`, then hydrates non-deleted comments from PostgreSQL.
+
+        **When `ELASTICSEARCH_URL` is unset (PostgreSQL fallback mode):**
         - `users`: Username prefix match (`lower(q)%`) OR `websearch_to_tsquery('simple', q)` on `display_name`, ordered by `created_at DESC`.
         - `posts`: `websearch_to_tsquery('english', q)` on `body` (non-deleted), ordered by `ts_rank DESC, created_at DESC`.
         - `comments`: `websearch_to_tsquery('english', q)` on `body` (non-deleted), ordered by `ts_rank DESC, created_at DESC`.
@@ -3861,5 +3938,6 @@ paths:
           - "`SearchResponse.data` is always an array (`[]` when empty), unlike `/feed`, `/users/{id}/posts`, `/users/{id}/followers`, `/users/{id}/following`, and `/posts/{id}/comments` which return `null` when empty."
           - "`cursor` is offset-based (`base64.RawURLEncoding` of integer offset), so deep pages may shift if new matching records are inserted between requests."
         qa:
-          - "Verify `q` supports PostgreSQL `websearch_to_tsquery` operators (quotes, `-negation`, `OR`) without SQL syntax errors."
+          - "With Elasticsearch enabled, verify newly created/edited/deleted users, posts, and comments are reflected in `GET /search` (and soft-deleted rows remain excluded by PostgreSQL hydration)."
+          - "With PostgreSQL fallback (`ELASTICSEARCH_URL` unset), verify `q` supports `websearch_to_tsquery` operators without SQL syntax errors."
           - "Verify soft-deleted posts and comments never appear in search results."

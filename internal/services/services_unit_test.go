@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -11,10 +13,12 @@ import (
 
 	"github.com/TheAmgadX/Spill-Social-Media-Platform/internal/auth"
 	"github.com/TheAmgadX/Spill-Social-Media-Platform/internal/config"
+	"github.com/TheAmgadX/Spill-Social-Media-Platform/internal/elasticsearch"
 	"github.com/TheAmgadX/Spill-Social-Media-Platform/internal/mailer"
 	"github.com/TheAmgadX/Spill-Social-Media-Platform/internal/models"
 	"github.com/TheAmgadX/Spill-Social-Media-Platform/internal/services"
 	"github.com/TheAmgadX/Spill-Social-Media-Platform/internal/storage"
+	"github.com/TheAmgadX/Spill-Social-Media-Platform/internal/views"
 	"github.com/google/uuid"
 )
 
@@ -691,6 +695,48 @@ func (f *FakeSearchRepo) SearchPosts(ctx context.Context, q string, currentUserI
 
 func (f *FakeSearchRepo) SearchComments(ctx context.Context, q string, limit, offset int) ([]*models.CommentDetail, error) {
 	return f.comments, nil
+}
+
+func (f *FakeSearchRepo) GetPostsByIDs(ctx context.Context, ids []string, currentUserID *string) ([]*models.PostDetail, error) {
+	byID := make(map[string]*models.PostDetail, len(f.posts))
+	for _, p := range f.posts {
+		byID[p.ID] = p
+	}
+	var out []*models.PostDetail
+	for _, id := range ids {
+		if p, ok := byID[id]; ok {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+func (f *FakeSearchRepo) GetUsersByIDs(ctx context.Context, ids []string) ([]*models.UserDetail, error) {
+	byID := make(map[string]*models.UserDetail, len(f.users))
+	for _, u := range f.users {
+		byID[u.ID] = u
+	}
+	var out []*models.UserDetail
+	for _, id := range ids {
+		if u, ok := byID[id]; ok {
+			out = append(out, u)
+		}
+	}
+	return out, nil
+}
+
+func (f *FakeSearchRepo) GetCommentsByIDs(ctx context.Context, ids []string) ([]*models.CommentDetail, error) {
+	byID := make(map[string]*models.CommentDetail, len(f.comments))
+	for _, c := range f.comments {
+		byID[c.ID] = c
+	}
+	var out []*models.CommentDetail
+	for _, id := range ids {
+		if c, ok := byID[id]; ok {
+			out = append(out, c)
+		}
+	}
+	return out, nil
 }
 
 type MockStorageClient struct {
@@ -1807,6 +1853,67 @@ func TestServices_TargetedBranchCoverage(t *testing.T) {
 		sC, err := svc.Search(ctx, "c", "comments", nil, 2, "0")
 		if err != nil || !sC.Pagination.HasMore || sC.Pagination.NextCursor == nil {
 			t.Fatalf("expected nextCursor on comments search, got %+v", sC)
+		}
+	})
+
+	// 7. SearchService backed by Elasticsearch client
+	t.Run("SearchService_WithElasticsearch", func(t *testing.T) {
+		esServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/spill_posts/_search":
+				_, _ = w.Write([]byte(`{"hits":{"hits":[{"_id":"p2"},{"_id":"p1"}]}}`))
+			case "/spill_users/_search":
+				_, _ = w.Write([]byte(`{"hits":{"hits":[{"_id":"u1"}]}}`))
+			case "/spill_comments/_search":
+				_, _ = w.Write([]byte(`{"hits":{"hits":[{"_id":"c1"}]}}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer esServer.Close()
+
+		repo := &FakeSearchRepo{
+			users: []*models.UserDetail{
+				{ID: "u1", Username: "amgad_dev", DisplayName: "Amgad Emara", CreatedAt: time.Now()},
+			},
+			posts: []*models.PostDetail{
+				{Post: models.Post{ID: "p1", AuthorID: "u1", Body: "First post", CreatedAt: time.Now()}, AuthorUsername: "amgad_dev", AuthorCreatedAt: time.Now()},
+				{Post: models.Post{ID: "p2", AuthorID: "u1", Body: "Elasticsearch rank 1", CreatedAt: time.Now()}, AuthorUsername: "amgad_dev", AuthorCreatedAt: time.Now()},
+			},
+			comments: []*models.CommentDetail{
+				{Comment: models.Comment{ID: "c1", PostID: "p1", AuthorID: "u1", Body: "Great post", CreatedAt: time.Now()}, AuthorUsername: "amgad_dev", AuthorCreatedAt: time.Now()},
+			},
+		}
+
+		esClient := elasticsearch.NewClient(esServer.URL, "", "spill", false)
+		svc := services.NewSearchServiceWithEngine(repo, "https://storage.local", esClient)
+
+		resP, err := svc.Search(ctx, "elasticsearch", "posts", nil, 10, "")
+		if err != nil {
+			t.Fatalf("ES posts search failed: %v", err)
+		}
+		postsData, ok := resP.Data.([]views.PostResponse)
+		if !ok || len(postsData) != 2 || postsData[0].ID != "p2" {
+			t.Fatalf("expected [p2 p1] preserving ES ranking, got %+v", resP.Data)
+		}
+
+		resU, err := svc.Search(ctx, "amg", "users", nil, 10, "")
+		if err != nil {
+			t.Fatalf("ES users search failed: %v", err)
+		}
+		usersData, ok := resU.Data.([]views.PublicUserResponse)
+		if !ok || len(usersData) != 1 || usersData[0].ID != "u1" {
+			t.Fatalf("expected [u1], got %+v", resU.Data)
+		}
+
+		resC, err := svc.Search(ctx, "great", "comments", nil, 10, "")
+		if err != nil {
+			t.Fatalf("ES comments search failed: %v", err)
+		}
+		commentsData, ok := resC.Data.([]views.CommentResponse)
+		if !ok || len(commentsData) != 1 || commentsData[0].ID != "c1" {
+			t.Fatalf("expected [c1], got %+v", resC.Data)
 		}
 	})
 }

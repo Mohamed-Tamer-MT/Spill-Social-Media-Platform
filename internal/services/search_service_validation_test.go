@@ -40,6 +40,21 @@ func (c *callCountingSearchRepo) SearchComments(ctx context.Context, q string, l
 	return c.FakeSearchRepo.SearchComments(ctx, q, limit, offset)
 }
 
+func (c *callCountingSearchRepo) GetPostsByIDs(ctx context.Context, ids []string, currentUserID *string) ([]*models.PostDetail, error) {
+	c.searchPostsCalls++
+	return c.FakeSearchRepo.GetPostsByIDs(ctx, ids, currentUserID)
+}
+
+func (c *callCountingSearchRepo) GetUsersByIDs(ctx context.Context, ids []string) ([]*models.UserDetail, error) {
+	c.searchUsersCalls++
+	return c.FakeSearchRepo.GetUsersByIDs(ctx, ids)
+}
+
+func (c *callCountingSearchRepo) GetCommentsByIDs(ctx context.Context, ids []string) ([]*models.CommentDetail, error) {
+	c.searchCommentsCalls++
+	return c.FakeSearchRepo.GetCommentsByIDs(ctx, ids)
+}
+
 func TestSearchService_ValidateSearch(t *testing.T) {
 	validUser := uuid.NewString()
 	validCursor := base64.StdEncoding.EncodeToString([]byte("10"))

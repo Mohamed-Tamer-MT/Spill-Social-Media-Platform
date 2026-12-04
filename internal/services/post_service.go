@@ -27,6 +27,7 @@ type PostRepository interface {
 type PostService struct {
 	repo                 PostRepository
 	storagePublicBaseURL string
+	indexer              SearchIndexer
 }
 
 func NewPostService(repo PostRepository, storagePublicBaseURL string) *PostService {
@@ -34,6 +35,11 @@ func NewPostService(repo PostRepository, storagePublicBaseURL string) *PostServi
 		repo:                 repo,
 		storagePublicBaseURL: storagePublicBaseURL,
 	}
+}
+
+// SetIndexer attaches an optional SearchIndexer to sync post writes and deletes.
+func (s *PostService) SetIndexer(indexer SearchIndexer) {
+	s.indexer = indexer
 }
 
 func (s *PostService) ToPostResponse(p *models.PostDetail) views.PostResponse {
@@ -104,6 +110,10 @@ func (s *PostService) CreatePost(ctx context.Context, authorID, body string, ass
 		return nil, err
 	}
 
+	runIndexHook(s.indexer, "index post "+post.ID, func(idxCtx context.Context) error {
+		return s.indexer.IndexPost(idxCtx, post.ID, post.Body)
+	})
+
 	res := s.ToPostResponse(post)
 	return &res, nil
 }
@@ -148,6 +158,10 @@ func (s *PostService) UpdatePost(ctx context.Context, id, currentUserID, userRol
 		return nil, err
 	}
 
+	runIndexHook(s.indexer, "update post "+cleanID, func(idxCtx context.Context) error {
+		return s.indexer.IndexPost(idxCtx, cleanID, cleanBody)
+	})
+
 	return s.GetPost(ctx, cleanID, &cleanUserID)
 }
 
@@ -169,7 +183,14 @@ func (s *PostService) DeletePost(ctx context.Context, id, currentUserID, userRol
 		return ErrForbidden
 	}
 
-	return s.repo.SoftDeletePost(ctx, cleanID)
+	if err := s.repo.SoftDeletePost(ctx, cleanID); err != nil {
+		return err
+	}
+
+	runIndexHook(s.indexer, "delete post "+cleanID, func(idxCtx context.Context) error {
+		return s.indexer.DeletePost(idxCtx, cleanID)
+	})
+	return nil
 }
 
 func (s *PostService) GetFeed(ctx context.Context, currentUserID string, limit int, cursorStr string) (*views.PostListResponse, error) {
